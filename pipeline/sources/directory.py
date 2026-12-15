@@ -49,10 +49,10 @@ def get(url: str, timeout: int = 60) -> str | None:
         except urllib.error.HTTPError as e:
             if e.code in (404, 410):
                 return None
-            if e.code in (403, 429):
+            if e.code in (403, 429) or e.code >= 500:
                 time.sleep(30 * (attempt + 1))
                 continue
-            raise
+            return None
         except (urllib.error.URLError, TimeoutError):
             time.sleep(5 * (attempt + 1))
     return None
@@ -83,9 +83,32 @@ def _meta(page: str, key: str) -> str | None:
     return html.unescape(m.group(1)).strip() if m else None
 
 
+MONTHS = {m: i for i, m in enumerate(["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"], 1)}
+
+
 def _page_date(page: str) -> str | None:
     m = re.search(r'"(?:dateModified|last_published_date|lastModified)"\s*:\s*"([0-9]{4}-?[0-9]{2}-?[0-9]{2})', page)
-    return m.group(1) if m else None
+    if m:
+        return m.group(1)
+    m = re.search(r'"dateModified"\s*:\s*"([0-9]{1,2}) ([A-Za-z]{3})[a-z]* ([0-9]{4})"', page)
+    if m and m.group(2).lower() in MONTHS:
+        return f"{m.group(3)}-{MONTHS[m.group(2).lower()]:02d}-{int(m.group(1)):02d}"
+    return None
+
+
+def refresh_dates(firm: str, out_dir: Path, keep) -> int:
+    """Re-fetch only the records `keep(rec)` selects and fill in page_date."""
+    f = out_dir / "directory" / f"{firm}.jsonl"
+    recs = [json.loads(x) for x in f.read_text().splitlines() if x.strip()]
+    n = 0
+    for r in recs:
+        if not r.get("missing") and not r.get("page_date") and keep(r):
+            page = get(r["url"])
+            r["page_date"] = _page_date(page) if page else None
+            n += 1
+            time.sleep(1.0)
+    f.write_text("".join(json.dumps(r) + "\n" for r in recs))
+    return n
 
 
 RANK_RX = re.compile(r"\b(senior partner|managing director|managing partner|partner|principal|senior manager|"

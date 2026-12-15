@@ -32,6 +32,8 @@ def title_ok(title: str, firm: str, cfg: dict) -> bool | None:
     big4 = firm in cfg["firms"]["Big4"]
     if "associate partner" in t:          # McKinsey associate/expert associate partner: below partner
         return False
+    if "alliance partner" in t:           # a relationship role, not a rank
+        return None
     if "associate director" in t:         # e.g. BCG "Partner & Associate Director": specialist track, human check
         return None
     if "partner" in t:

@@ -34,18 +34,22 @@ def is_florida(rec: dict) -> bool:
         return True
     if region and region not in {"fl", "florida"}:
         return False
-    city = (rec.get("city") or "").lower()
+    city = (rec.get("city") or "").lower().strip()
     if ", fl" in city or "florida" in city:
         return True
-    return any(city.strip() == c or city.startswith(c + ",") for c in FL_CITIES)
+    if "," in city:  # "Melbourne, Australia": something other than Florida after the comma
+        return False
+    return city in FL_CITIES
 
 
 def classify(rec: dict, cfg: dict) -> str:
     """partner_level / below_bar / title_unclear"""
     title = rec.get("title") or ""
     ok = title_ok(title, rec["firm"], cfg) if title else None
-    if ok is None and rec.get("rank"):
+    rec["rank_from_bio"] = False
+    if ok is None and rec.get("rank") and rec["rank"] not in title.lower():
         ok = title_ok(rec["rank"], rec["firm"], cfg)
+        rec["rank_from_bio"] = ok is not None
     return {True: "partner_level", False: "below_bar", None: "title_unclear"}[ok]
 
 
@@ -93,6 +97,8 @@ def build(data: Path, cfg: dict, today: date) -> dict:
         if not is_florida(r):
             continue
         r["level"] = classify(r, cfg)
+        if r.get("rank_from_bio"):
+            r["note"] = ((r.get("note") or "") + " Rank taken from bio text, not the title.").strip()
         r["recent_source"] = recent(r.get("page_date"), today, months)
         key = person_key(r["name"], r["firm"])
         if key in seen:  # same person from two sources: keep both sources
