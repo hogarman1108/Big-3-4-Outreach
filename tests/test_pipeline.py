@@ -196,3 +196,126 @@ def test_ghl_email_only_sends_no_phone():
     steps = dict(plan_contact(rec, "Big4", use_phones=False))
     assert "phone" not in str(steps) and steps["set_dnd"] == {"sms": True, "calls": True}
     assert CFG["contact"]["use_phones"] is False
+
+
+class FakeGHL:
+    """In-memory stand-in for the GHL API. Records the order of calls."""
+
+    def __init__(self, existing_email=None, crash_on=None, drop_field=None):
+        self.calls, self.contacts, self.existing_email = [], {}, existing_email
+        self.crash_on, self.drop_field = crash_on, drop_field
+
+    def __call__(self, method, path, params=None, body=None):
+        self.calls.append((method, path))
+        if self.crash_on and path.endswith(self.crash_on) and method == "POST":
+            raise ConnectionError("network died")
+        if path == "/contacts/search/duplicate":
+            return {"contact": {"id": "x"}} if params.get("email") == self.existing_email else {"contact": None}
+        if path == "/contacts/search":
+            return {"contacts": []}
+        if path == "/contacts/" and method == "POST":
+            cid = f"c{len(self.contacts) + 1}"
+            self.contacts[cid] = {"firstName": body["firstName"], "lastName": body["lastName"], "customFields": [], "tags": []}
+            return {"contact": {"id": cid}}
+        cid = path.split("/")[2]
+        c = self.contacts[cid]
+        if method == "PUT":
+            for k, v in body.items():
+                if k == "customFields":
+                    c["customFields"] = [{"id": f["id"], "value": f["field_value"]} for f in v if f["id"] != self.drop_field]
+                else:
+                    c[k] = v
+            return {"contact": c}
+        if method == "GET":
+            return {"contact": c}
+        if path.endswith("/tags"):
+            c["tags"] += body["tags"]
+            return {"tags": c["tags"]}
+
+
+GHL_IDS = {k: f"cf_{k}" for k in ("firm", "title", "practice", "tier", "match_strength", "data_source", "date_verified")}
+
+
+def _ghl_setup(tmp_path, monkeypatch, n=1, firm="EY"):
+    from pipeline.ghl.client import GHL
+    cfg = {**CFG, "ghl": {**CFG["ghl"], "writes_enabled": True}, "verify": {"provider": "test"}}
+    monkeypatch.setenv("BIG34_ALLOW_GHL", "yes")
+    monkeypatch.setattr("pipeline.tiers.verify", lambda emails, cfg: {e: "valid" for e in emails})
+    db.init(tmp_path / "t.db")
+    import sqlite3
+    con = sqlite3.connect(tmp_path / "t.db")
+    con.row_factory = sqlite3.Row
+    from pipeline.contacts.tracerfy import SCHEMA as CSCHEMA
+    con.execute(CSCHEMA)
+    con.execute("create table if not exists addresses (person_key text primary key, level text not null, county text, "
+                "parcel text, owner_raw text, addr1 text, city text, zip text, reason text, n_hits integer, decided_at text not null)")
+    for i in range(n):
+        k = f"PAT{i}|QUILL|{firm}"
+        db.upsert_person(con, person_key=k, full_name=f"Pat{i} Quill", batch="pilot-fl", firm_found=firm,
+                         title_found="Partner, Tax", office_city="Tampa")
+        con.execute("insert into addresses values (?,?,?,?,?,?,?,?,?,?,?)", (k, "good", "Hillsborough", "", "", "", "", "", "", 1, "t"))
+        con.execute("insert into contacts (person_key, decision, emails, created_at) values (?,?,?,?)",
+                    (k, "ok", json.dumps([f"p{i}" + DOMAIN]), "t"))
+    con.commit()
+    return cfg, con, GHL
+
+
+import json  # noqa: E402
+
+
+def test_ghl_writes_in_order_tag_last_no_phone(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    fake = FakeGHL()
+    assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "done"}
+    order = [p for m, p in fake.calls if not p.startswith("/contacts/search")]
+    assert order[0] == "/contacts/" and order[-1].endswith("/tags")
+    c = fake.contacts["c1"]
+    assert c["tags"] == ["Big4"] and c["dndSettings"]["SMS"]["status"] == "active"
+    assert c["dndSettings"]["Call"]["status"] == "active" and "phone" not in c
+    assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {}  # rerun adds nobody twice
+
+
+def test_ghl_duplicate_goes_to_review(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    fake = FakeGHL(existing_email="p0" + DOMAIN)
+    assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "review_duplicate"}
+    assert fake.contacts == {}
+
+
+def test_ghl_readback_mismatch_blocks_tag(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    fake = FakeGHL(drop_field="cf_firm")
+    assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "review_verify"}
+    assert fake.contacts["c1"]["tags"] == []
+
+
+def test_ghl_crash_before_tag_resumes_without_duplicate(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    fake = FakeGHL(crash_on="/tags")
+    with pytest.raises(ConnectionError):
+        batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5)
+    fake.crash_on = None
+    from pipeline.ghl.client import write_contact
+    rec = batch.to_record({**batch.eligible(con, cfg)[0]}, TODAY)
+    assert write_contact(con, cfg, GHL(fake, "loc", GHL_IDS), "PAT0|QUILL|EY", rec, "Big4") == "done"
+    assert len(fake.contacts) == 1 and fake.contacts["c1"]["tags"] == ["Big4"]
+
+
+def test_batch_caps_per_firm_and_holds_unverified(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch, n=9)
+    assert len(batch.select(con, cfg, 50)) == 7
+    monkeypatch.setattr("pipeline.tiers.verify", lambda emails, cfg: {e: "unverified" for e in emails})
+    assert batch.select(con, cfg, 50) == []
+
+
+def test_ghl_blocked_by_default(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    monkeypatch.delenv("BIG34_ALLOW_GHL")
+    with pytest.raises(GHLWriteBlocked):
+        batch.run(con, cfg, GHL(FakeGHL(), "loc", GHL_IDS), 5)

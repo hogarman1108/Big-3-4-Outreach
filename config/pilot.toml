@@ -32,9 +32,20 @@ no_repeat_lookup_months = 6
 # Javier, 2026-12-15: email only. Phones are never sent to GHL; tier needs a verified email.
 use_phones = false
 
+[verify]
+# Javier, 2026-12-15: verifier dropped for now. With "none", no email counts
+# as verified, so nobody reaches a tier that can be added to GHL.
+provider = "none"
+
 [ghl]
 # Writes are off until Javier approves step 5. Dry run only.
 writes_enabled = false
+api_base = "https://services.leadconnectorhq.com"
+api_version = "2021-07-28"   # check against the docs at step 5
+location_id = ""             # Javier's sub-account ID (not secret); fill at step 5
+first_batch = 5              # step 5: add 5, Javier checks them
+# GHL custom field IDs, filled at step 5 from the location's custom fields.
+custom_fields = { firm = "", title = "", practice = "", tier = "", match_strength = "", data_source = "", date_verified = "" }
 tags = { Big3 = "Big3", Big4 = "Big4" }
 reserved_tags = ["IPO", "IntlBroker"]
 

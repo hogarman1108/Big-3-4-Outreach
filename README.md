@@ -28,12 +28,37 @@ python -m pipeline.cli init
 python -m pytest -q
 ```
 
+## Commands, in build order
+
+```bash
+python -m pipeline.cli candidates      # step 3: Florida candidate list
+python -m pipeline.cli dry-run         # step 4: what would go to Tracerfy and GHL
+python -m pipeline.cli add --limit 5   # steps 5-6: write to GHL (blocked unless switched on)
+python -m pipeline.cli report          # step 7 / progress sheet: counts only
+python -m pipeline.cli report --outcomes FILLED.csv   # import call/email outcomes
+```
+
 ## Switches (all off)
 
 - `spend.paid_calls_enabled` in config **and** `BIG34_ALLOW_SPEND=yes` for the run.
-- `ghl.writes_enabled` in config.
-- Keys: `TRACERFY_API_KEY`, `GHL_API_KEY`, `EMAIL_VERIFIER_API_KEY` from protected
-  environment settings only.
+- `ghl.writes_enabled` in config **and** `BIG34_ALLOW_GHL=yes` for the run.
+- Keys are network secrets in the cloud environment settings; the proxy adds them to
+  requests (code sends the placeholder `proxy-injected`). Never in code, chat or git.
+
+## Pilot decisions (Javier, 2026-12-15)
+
+- **Email only.** `contact.use_phones = false`: no phone data goes to GHL; SMS and
+  calls are both set to DND. Tier A (email + phone) is not used; Tier B = verified email.
+- **Verifier dropped for now.** `verify.provider = "none"`: no email counts as
+  verified, so nobody can be added until a verifier is chosen. The memo requires one.
+
+## GHL write rules
+
+Duplicate check (email, then name + firm) -> create -> fill fields -> DND -> read
+back and compare -> add tag last (separate add-tags call; tags in a create/update
+body replace existing tags). Duplicates, read-back mismatches and a crash during
+create go to review. Each step is logged, so a rerun resumes without duplicates.
+Max 7 per firm, 25 in total. Step 5 needs `ghl.location_id` and the custom field IDs.
 
 ## Sources and access notes
 

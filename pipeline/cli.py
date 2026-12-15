@@ -122,6 +122,50 @@ def cmd_dry_run(args) -> None:
     print(counts)
 
 
+def _ghl(cfg):
+    import urllib.parse, urllib.request
+    from .ghl.client import GHL
+    g = cfg["ghl"]
+    if not g["location_id"] or not all(g["custom_fields"].values()):
+        raise SystemExit("Fill [ghl] location_id and custom_fields in config/pilot.toml first (step 5).")
+
+    def http(method, path, params=None, body=None):
+        url = g["api_base"] + path + ("?" + urllib.parse.urlencode(params) if params else "")
+        req = urllib.request.Request(url, method=method, data=json.dumps(body).encode() if body is not None else None,
+                                     headers={"Authorization": "Bearer proxy-injected", "Version": g["api_version"],
+                                              "Content-Type": "application/json", "Accept": "application/json",
+                                              "User-Agent": "big34-pipeline/1.0"})
+        with urllib.request.urlopen(req, timeout=60) as r:
+            return json.load(r)
+    return GHL(http, g["location_id"], g["custom_fields"])
+
+
+def cmd_add(args) -> None:
+    from . import db as dbm
+    from .batch import run
+    cfg = load_config()
+    limit = args.limit or cfg["ghl"]["first_batch"]
+    with dbm.connect(data_dir() / "pipeline.db") as con:
+        res = run(con, cfg, _ghl(cfg), limit)
+    from collections import Counter
+    print(dict(Counter(res.values())) or "nobody eligible (needs a verified email)")
+
+
+def cmd_report(args) -> None:
+    from . import db as dbm
+    from .report import counts, import_outcomes, outcomes_template, to_markdown
+    cfg = load_config()
+    d = data_dir()
+    with dbm.connect(d / "pipeline.db") as con:
+        if args.outcomes:
+            print("imported", import_outcomes(con, args.outcomes))
+        n = outcomes_template(con, d / "outcomes_template.csv")
+        md = to_markdown(counts(con, cfg))
+    (d / "progress_counts.md").write_text("# Pilot progress: counts only\n\n" + md + "\n")
+    print(md)
+    print(f"\noutcomes template rows: {n}")
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -134,6 +178,12 @@ def main(argv=None) -> int:
     cc.add_argument("--today")
     cc.set_defaults(fn=cmd_candidates)
     sub.add_parser("dry-run").set_defaults(fn=cmd_dry_run)
+    ad = sub.add_parser("add")
+    ad.add_argument("--limit", type=int)
+    ad.set_defaults(fn=cmd_add)
+    rp = sub.add_parser("report")
+    rp.add_argument("--outcomes", help="filled outcomes CSV to import")
+    rp.set_defaults(fn=cmd_report)
     args = p.parse_args(argv)
     args.fn(args)
     return 0

@@ -1,25 +1,43 @@
-"""GoHighLevel writer (Step 5). Dry run only until Javier approves.
+"""GoHighLevel writer (steps 5 and 6). Off until Javier approves.
 
 Write order is fixed because the tag starts Javier's workflow:
-  1 create contact, 2 fill fields, 3 set DND (SMS always; calls if on DNC),
-  4 read back and verify, 5 add the tag LAST.
+  1 duplicate check, 2 create contact, 3 fill fields, 4 set DND,
+  5 read back and verify, 6 add the tag LAST (separate add-tags call, since
+  tags inside a create/update body replace all existing tags).
 Duplicates (email, then phone, then full name + firm) go to review: never
-create, overwrite or tag.
+create, overwrite or tag. Upsert is never used.
+
+Every step is logged in the private database, so a crash resumes at the
+next step for the same contact instead of creating a second one.
+API: services.leadconnectorhq.com, Bearer private-integration token,
+Version header from config. Check both at step 5 before the first write.
 """
 from __future__ import annotations
+
+import json
+import os
 
 FORBIDDEN_FIELDS = {"home_address", "address", "address1", "age", "dob", "date_of_birth", "relatives"}
 ALLOWED_FIELDS = [
     "first_name", "last_name", "email", "phone", "phone_type", "firm", "title", "practice",
     "city", "state", "time_zone", "tier", "match_strength", "data_source", "date_verified", "dnc_result",
 ]
+PHONE_FIELDS = {"phone", "phone_type", "dnc_result"}
+NATIVE = {"first_name": "firstName", "last_name": "lastName", "email": "email", "phone": "phone",
+          "city": "city", "state": "state", "time_zone": "timezone"}
+STEPS = ["dedupe_check", "create", "update_fields", "set_dnd", "read_back_verify", "add_tag"]
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS ghl_writes (
+    person_key TEXT PRIMARY KEY REFERENCES people(person_key),
+    contact_id TEXT, last_step TEXT, status TEXT NOT NULL, detail TEXT, updated_at TEXT NOT NULL)"""
 
 
 class GHLWriteBlocked(RuntimeError):
     pass
 
 
-PHONE_FIELDS = {"phone", "phone_type", "dnc_result"}
+class GHLVerifyFailed(RuntimeError):
+    pass
 
 
 def plan_contact(record: dict, tag: str, *, use_phones: bool = True) -> list[tuple[str, dict]]:
@@ -47,7 +65,127 @@ def plan_contact(record: dict, tag: str, *, use_phones: bool = True) -> list[tup
     ]
 
 
-def send(*_args, cfg: dict, **_kwargs):
-    if not cfg["ghl"]["writes_enabled"]:
-        raise GHLWriteBlocked("GHL writes are off. Dry run only until step 5 is approved.")
-    raise NotImplementedError("GHL API calls are built at step 5.")
+def writes_allowed(cfg: dict) -> None:
+    if not cfg["ghl"]["writes_enabled"] or os.environ.get("BIG34_ALLOW_GHL") != "yes":
+        raise GHLWriteBlocked("GHL writes are off. Javier must approve this step first.")
+
+
+def _body(fields: dict, custom_ids: dict) -> dict:
+    body = {NATIVE[k]: v for k, v in fields.items() if k in NATIVE}
+    custom = [{"id": custom_ids[k], "field_value": v} for k, v in fields.items()
+              if k not in NATIVE and k in custom_ids]
+    missing = [k for k in fields if k not in NATIVE and k not in custom_ids]
+    if missing:
+        raise GHLWriteBlocked(f"No GHL custom field mapped for: {missing}")
+    if custom:
+        body["customFields"] = custom
+    return body
+
+
+class GHL:
+    """Thin client. `http(method, path, params=None, body=None) -> dict` does the I/O."""
+
+    def __init__(self, http, location_id: str, custom_ids: dict):
+        self.http, self.loc, self.custom_ids = http, location_id, custom_ids
+
+    def duplicates(self, fields: dict) -> list[str]:
+        found = []
+        for key, param in (("email", "email"), ("phone", "number")):
+            if fields.get(key):
+                r = self.http("GET", "/contacts/search/duplicate", params={"locationId": self.loc, param: fields[key]})
+                if (r or {}).get("contact"):
+                    found.append(key)
+        name = f"{fields.get('first_name', '')} {fields.get('last_name', '')}".strip()
+        r = self.http("POST", "/contacts/search", body={"locationId": self.loc, "pageLimit": 20, "query": name})
+        firm_id = self.custom_ids.get("firm")
+        for c in (r or {}).get("contacts", []):
+            same_name = f"{c.get('firstName', '')} {c.get('lastName', '')}".strip().lower() == name.lower()
+            firms = {cf.get("value") for cf in c.get("customFields", []) if cf.get("id") == firm_id}
+            if same_name and fields.get("firm") in firms:
+                found.append("name+firm")
+        return found
+
+    def create(self, fields: dict) -> str:
+        r = self.http("POST", "/contacts/", body={"locationId": self.loc, "firstName": fields["first_name"],
+                                                  "lastName": fields["last_name"]})
+        return r["contact"]["id"]
+
+    def update(self, cid: str, fields: dict) -> None:
+        self.http("PUT", f"/contacts/{cid}", body=_body(fields, self.custom_ids))
+
+    def set_dnd(self, cid: str, dnd: dict) -> None:
+        st = lambda on: {"status": "active" if on else "inactive", "message": "Big3/Big4 pilot rule"}
+        self.http("PUT", f"/contacts/{cid}", body={"dndSettings": {"SMS": st(dnd["sms"]), "Call": st(dnd["calls"])}})
+
+    def read_back(self, cid: str, fields: dict, dnd: dict) -> None:
+        c = self.http("GET", f"/contacts/{cid}")["contact"]
+        bad = [k for k, api in NATIVE.items() if k in fields and str(c.get(api) or "").lower() != str(fields[k]).lower()]
+        got = {cf.get("id"): cf.get("value") for cf in c.get("customFields", [])}
+        bad += [k for k, v in fields.items() if k in self.custom_ids and str(got.get(self.custom_ids[k])) != str(v)]
+        ds = c.get("dndSettings") or {}
+        if dnd["sms"] and (ds.get("SMS") or {}).get("status") != "active":
+            bad.append("dnd_sms")
+        if dnd["calls"] and (ds.get("Call") or {}).get("status") != "active":
+            bad.append("dnd_calls")
+        if c.get("tags"):
+            bad.append("has_tags_before_tagging")
+        if bad:
+            raise GHLVerifyFailed(f"read-back mismatch: {bad}")
+
+    def add_tag(self, cid: str, tag: str) -> None:
+        self.http("POST", f"/contacts/{cid}/tags", body={"tags": [tag]})
+
+
+def write_contact(con, cfg: dict, ghl: GHL, person_key: str, record: dict, tag: str) -> str:
+    """Run the plan for one person, resuming after the last finished step. Returns final status."""
+    from pipeline import db
+    writes_allowed(cfg)
+    con.execute(SCHEMA)
+    use_phones = cfg["contact"]["use_phones"]
+    plan = dict(plan_contact(record, tag, use_phones=use_phones))
+    fields = plan["update_fields"]
+    row = con.execute("SELECT contact_id, last_step, status FROM ghl_writes WHERE person_key=?", (person_key,)).fetchone()
+    cid, done = (row[0], row[1]) if row else (None, None)
+    if row and row[2] in ("done", "review_duplicate", "review_verify", "review_interrupted"):
+        return row[2]
+    if done == "creating":
+        # Crashed during create: a contact may exist without our record of it. A person checks.
+        con.execute("UPDATE ghl_writes SET status='review_interrupted', updated_at=? WHERE person_key=?",
+                    (db.now(), person_key))
+        con.commit()
+        return "review_interrupted"
+
+    def mark(step, status="in_progress", detail=None):
+        con.execute("INSERT OR REPLACE INTO ghl_writes VALUES (?,?,?,?,?,?)",
+                    (person_key, cid, step, status, detail, db.now()))
+        con.commit()
+
+    start = STEPS.index(done) + 1 if done else 0
+    for step in STEPS[start:]:
+        if step == "dedupe_check":
+            dup = ghl.duplicates(fields)
+            if dup:
+                mark(step, "review_duplicate", json.dumps(dup))
+                return "review_duplicate"
+        elif step == "create":
+            mark("creating")  # if we crash mid-create, the next run re-checks duplicates first
+            cid = ghl.create(fields)
+        elif step == "update_fields":
+            ghl.update(cid, fields)
+        elif step == "set_dnd":
+            ghl.set_dnd(cid, plan["set_dnd"])
+        elif step == "read_back_verify":
+            try:
+                ghl.read_back(cid, fields, plan["set_dnd"])
+            except GHLVerifyFailed as e:
+                mark(step, "review_verify", str(e))
+                return "review_verify"
+        elif step == "add_tag":
+            ghl.add_tag(cid, plan["add_tag"]["tag"])
+        mark(step, "done" if step == "add_tag" else "in_progress")
+    return "done"
+
+
+def send(*_args, cfg: dict, **_kwargs):  # kept for older callers
+    writes_allowed(cfg)
+    raise NotImplementedError("Use write_contact().")
