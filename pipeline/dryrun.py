@@ -40,12 +40,10 @@ def run(con, cfg) -> dict:
                "practice": title.split(",", 1)[1].strip() if "," in title else "",
                "city": r["office_city"], "state": "FL",
                "time_zone": "America/Chicago" if r["county"] in CENTRAL_TZ_COUNTIES else "America/New_York",
-               "tier": "<A or B after verification>", "match_strength": r["level"],
+               "tier": "<B: verified email (email-only pilot)>", "match_strength": r["level"],
                "data_source": "FL DOR NAL 2026F + Tracerfy", "date_verified": date.today().isoformat(),
                "dnc_result": PENDING}
-        steps = plan_contact(rec, tag_of[r["firm_found"]])
-        steps = [(n, {"sms": True, "calls": "<true if the phone is on Do Not Call>"}) if n == "set_dnd" else (n, a)
-                 for n, a in steps]
+        steps = plan_contact(rec, tag_of[r["firm_found"]], use_phones=cfg["contact"]["use_phones"])
         plans.append({"person_key": r["person_key"], "tag": tag_of[r["firm_found"]], "steps": steps})
     req = tracerfy.build_request(tr_rows) if tr_rows else None
     credits = tracerfy.max_cost_credits(len(tr_rows))

@@ -19,17 +19,26 @@ class GHLWriteBlocked(RuntimeError):
     pass
 
 
-def plan_contact(record: dict, tag: str) -> list[tuple[str, dict]]:
-    """Return the ordered write plan without sending anything."""
+PHONE_FIELDS = {"phone", "phone_type", "dnc_result"}
+
+
+def plan_contact(record: dict, tag: str, *, use_phones: bool = True) -> list[tuple[str, dict]]:
+    """Return the ordered write plan without sending anything.
+
+    With use_phones False no phone data is sent, and SMS and calls are both set to DND.
+    """
+    if not use_phones:
+        record = {k: v for k, v in record.items() if k not in PHONE_FIELDS}
     bad = FORBIDDEN_FIELDS & {k.lower() for k in record}
     if bad:
         raise ValueError(f"forbidden fields for GHL: {sorted(bad)}")
     if record.get("never_upload"):
         raise GHLWriteBlocked("Record is marked never_upload (test list or litigator).")
     fields = {k: record[k] for k in ALLOWED_FIELDS if k in record}
-    dnd = {"sms": True, "calls": bool(record.get("dnc_result") == "on_list")}
+    dnd = {"sms": True, "calls": (not use_phones) or record.get("dnc_result") == "on_list"}
     return [
-        ("dedupe_check", {"email": fields.get("email"), "phone": fields.get("phone")}),
+        ("dedupe_check", {k: fields.get(k) for k in (("email", "phone") if use_phones else ("email",))}
+                         | {"full_name_firm": f"{fields.get('first_name')} {fields.get('last_name')} / {fields.get('firm')}"}),
         ("create", {"first_name": fields.get("first_name"), "last_name": fields.get("last_name")}),
         ("update_fields", fields),
         ("set_dnd", dnd),

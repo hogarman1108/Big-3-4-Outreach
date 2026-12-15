@@ -188,3 +188,11 @@ def test_spend_failed_request_can_retry(tmp_path, monkeypatch):
         spend.settle(con, "r1", charged=True)
         with pytest.raises(spend.SpendBlocked):
             spend.reserve(con, cfg, provider="tracerfy", person_key="x", request_id="r1", est_cost=0.1)
+
+
+def test_ghl_email_only_sends_no_phone():
+    rec = {"first_name": "Pat", "last_name": "Quill", "email": "p" + DOMAIN, "phone": "5550000001",
+           "phone_type": "Mobile", "dnc_result": "clear", "firm": "EY"}
+    steps = dict(plan_contact(rec, "Big4", use_phones=False))
+    assert "phone" not in str(steps) and steps["set_dnd"] == {"sms": True, "calls": True}
+    assert CFG["contact"]["use_phones"] is False

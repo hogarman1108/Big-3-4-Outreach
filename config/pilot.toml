@@ -28,6 +28,10 @@ weekly_cap_usd = 50.00
 paid_calls_enabled = false
 no_repeat_lookup_months = 6
 
+[contact]
+# Javier, 2026-12-15: email only. Phones are never sent to GHL; tier needs a verified email.
+use_phones = false
+
 [ghl]
 # Writes are off until Javier approves step 5. Dry run only.
 writes_enabled = false
