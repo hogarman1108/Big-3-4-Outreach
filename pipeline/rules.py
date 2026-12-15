@@ -30,6 +30,10 @@ def title_ok(title: str, firm: str, cfg: dict) -> bool | None:
     """True = accepted title, False = below the bar, None = unknown wording."""
     t = title.lower()
     big4 = firm in cfg["firms"]["Big4"]
+    if "associate partner" in t:          # McKinsey associate/expert associate partner: below partner
+        return False
+    if "associate director" in t:         # e.g. BCG "Partner & Associate Director": specialist track, human check
+        return None
     if "partner" in t:
         return True
     if "principal" in t:

@@ -32,6 +32,9 @@ def facts(**kw):
     ({"identity_confident": False}, "review", "identity"),
     ({"firm": "McKinsey", "title": "Principal"}, "reject", "seniority"),  # Principal counts only at Big 4
     ({"title": "Chief Wizard"}, "review", "title"),
+    ({"firm": "McKinsey", "title": "Expert Associate Partner"}, "reject", "seniority"),
+    ({"firm": "BCG", "title": "Partner & Associate Director"}, "review", "title"),
+    ({"firm": "BCG", "title": "Managing Director & Partner"}, "pass", "ok"),
     ({"firm": "EY", "title": "Principal"}, "pass", "ok"),
 ])
 def test_rules(kw, decision, code):

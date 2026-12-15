@@ -84,6 +84,29 @@ def render(rows, today: date) -> str:
     return "\n".join(lines)
 
 
+def cmd_candidates(args) -> None:
+    from .candidates import build, summary_table
+    cfg = load_config()
+    today = date.fromisoformat(args.today) if args.today else date.today()
+    d = data_dir()
+    res = build(d, cfg, today)
+    firms = cfg["firms"]["Big3"] + cfg["firms"]["Big4"]
+    counts_md = summary_table(res, firms)
+    (d / "step3_counts.md").write_text(f"# Step 3 Florida candidates: counts only ({today})\n\n{counts_md}\n")
+    rows = sorted(res["rows"], key=lambda r: (firms.index(r["firm"]) if r["firm"] in firms else 99, r["level"], r["name"]))
+    lines = [f"# Step 3 Florida candidate list ({today})", "", "PRIVATE. Contains names.", "",
+             "| Firm | Name | Title | Office | Level | Source(s) | Page date | Note |", "|---|---|---|---|---|---|---|---|"]
+    def esc(x):
+        return str(x or "").replace("|", "/")
+
+    for r in rows:
+        r = {**r, "title": esc(r.get("title")), "city": esc(r.get("city")), "note": esc(r.get("note"))}
+        lines.append(f"| {r['firm']} | [{r['name']}]({r['urls'][0]}) | {r.get('title') or ''} | {r.get('city') or ''} | "
+                     f"{r['level']} | {', '.join(r['sources'])} | {r.get('page_date') or ''} | {r.get('note') or ''} |")
+    (d / "step3_candidates_private.md").write_text("\n".join(lines) + "\n")
+    print(counts_md)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -92,6 +115,9 @@ def main(argv=None) -> int:
     pc.add_argument("findings")
     pc.add_argument("--today")
     pc.set_defaults(fn=cmd_process_check)
+    cc = sub.add_parser("candidates")
+    cc.add_argument("--today")
+    cc.set_defaults(fn=cmd_candidates)
     args = p.parse_args(argv)
     args.fn(args)
     return 0

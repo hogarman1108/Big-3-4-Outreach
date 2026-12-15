@@ -33,7 +33,7 @@ def slug(first: str, last: str) -> str:
 
 
 def parse(url: str, page: str) -> Bio | None:
-    m = re.search(r'<meta property="og:title" content="([^"]*)"', page)
+    m = re.search(r'<meta[^>]*property="og:title"[^>]*content="([^"]*)"', page)
     if not m:
         return None
     name = html.unescape(m.group(1)).strip()
