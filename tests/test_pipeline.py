@@ -152,3 +152,39 @@ def test_tracerfy_request_uses_full_dataset():
     req = build_request([{"person_key": "k", "first": "Pat", "last": "Quill", "address": "1 A St",
                           "city": "Tampa", "state": "FL", "zip": "33601"}])
     assert req["trace_type"] == "normal" and req["full_dataset"] == "true"
+
+
+def test_tracerfy_lookup_flow_and_spend(tmp_path, monkeypatch):
+    from pipeline.contacts import tracerfy
+    cfg = {**CFG, "spend": {**CFG["spend"], "paid_calls_enabled": True}}
+    monkeypatch.setenv("BIG34_ALLOW_SPEND", "yes")
+    db.init(tmp_path / "t.db")
+    with db.connect(tmp_path / "t.db") as con:
+        db.upsert_person(con, person_key="PAT|QUILL|EY", full_name="Pat Quill", batch="t")
+        person = {"first_name": "Pat", "last_name": "Quill", "age": "50", "dob": "1976-01", "litigator": False,
+                  "mailing_address": {"street": "x"},
+                  "phones": [{"number": "5550000003", "type": "Mobile", "dnc": False, "tcpa": True, "rank": 1},
+                             {"number": "5550000004", "type": "Mobile", "dnc": False, "tcpa": False, "rank": 2}],
+                  "emails": [{"email": "p" + DOMAIN, "rank": 1}]}
+        row = {"person_key": "PAT|QUILL|EY", "full_name": "Pat Quill", "first": "Pat", "last": "Quill",
+               "address": "1 A St", "city": "Tampa", "zip": "33601"}
+        out = tracerfy.lookup(con, cfg, row, post=lambda p, b: {"credits_deducted": 5, "persons": [person]})
+        assert out == {"decision": "ok", "credits": 5}
+        c = con.execute("select * from contacts").fetchone()
+        assert c["phone"] == "5550000004" and "1976" not in c["raw_scrubbed"] and "street" not in c["raw_scrubbed"]
+        assert con.execute("select status, cost_usd from spend").fetchone()[:] == ("charged", 0.1)
+        with pytest.raises(spend.SpendBlocked):
+            tracerfy.lookup(con, cfg, row, post=lambda p, b: {})
+
+
+def test_spend_failed_request_can_retry(tmp_path, monkeypatch):
+    cfg = {**CFG, "spend": {**CFG["spend"], "paid_calls_enabled": True}}
+    monkeypatch.setenv("BIG34_ALLOW_SPEND", "yes")
+    db.init(tmp_path / "t.db")
+    with db.connect(tmp_path / "t.db") as con:
+        spend.reserve(con, cfg, provider="tracerfy", person_key="x", request_id="r1", est_cost=0.1)
+        spend.settle(con, "r1", charged=False, cost_usd=0)
+        spend.reserve(con, cfg, provider="tracerfy", person_key="x", request_id="r1", est_cost=0.1)
+        spend.settle(con, "r1", charged=True)
+        with pytest.raises(spend.SpendBlocked):
+            spend.reserve(con, cfg, provider="tracerfy", person_key="x", request_id="r1", est_cost=0.1)

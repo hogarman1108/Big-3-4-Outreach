@@ -30,7 +30,10 @@ API_BASE = "https://tracerfy.com"
 TRACE_PATH = "/v1/api/trace/"
 QUEUE_PATH = "/v1/api/queue/{id}"
 CREDITS_PER_HIT = 5  # normal + full_dataset
-DROP_FIELDS = {"dob", "date_of_birth", "age", "relatives", "associates", "deceased"}
+LOOKUP_PATH = "/v1/api/trace/lookup/"
+USD_PER_CREDIT = 0.02
+USER_AGENT = "big34-pipeline/1.0"  # Tracerfy's firewall blocks the default Python agent
+DROP_FIELDS = {"dob", "date_of_birth", "age", "relatives", "associates", "deceased", "mailing_address"}
 
 
 def scrub(record: dict) -> dict:
@@ -68,7 +71,10 @@ def parse_result(rec: dict, candidate_name: str) -> dict:
     if match in ("no", "conflict"):
         out["decision"] = "reject_name_mismatch"
         return out
-    phones = sorted(fd.get("phones") or [], key=lambda p: p.get("rank") or 99)
+    all_phones = fd.get("phones") or []
+    if any(p.get("tcpa") for p in all_phones):
+        out["tcpa_phone_flag"] = True
+    phones = sorted([p for p in all_phones if not p.get("tcpa")], key=lambda p: p.get("rank") or 99)
     mobiles = [p for p in phones if (p.get("type") or "").lower() in ("mobile", "wireless")]
     best = (mobiles or phones or [None])[0]
     if best:
@@ -79,8 +85,58 @@ def parse_result(rec: dict, candidate_name: str) -> dict:
     return out
 
 
-def submit(*_args, **_kwargs):
-    raise NotImplementedError("Tracerfy calls are off until Javier approves spend.")
+def parse_lookup_person(rec: dict, candidate_name: str) -> dict:
+    """One person from the instant lookup (phones/emails at top level)."""
+    rec = scrub(rec)
+    return parse_result({"first_name": rec.get("first_name", ""), "last_name": rec.get("last_name", ""),
+                         "full_dataset": rec}, candidate_name)
 
 
-trace = submit  # older name
+def choose(persons: list[dict], candidate_name: str) -> dict:
+    """Pick the matching person. Zero or several matches never guess."""
+    parsed = [parse_lookup_person(p, candidate_name) for p in persons]
+    hits = [p for p in parsed if p["decision"] != "reject_name_mismatch"]
+    if not hits:
+        return {"decision": "no_name_match", "returned": [p["returned_name"] for p in parsed]}
+    if len(hits) > 1:
+        return {"decision": "review_several_matches", "returned": [p["returned_name"] for p in hits]}
+    return hits[0]
+
+
+SCHEMA = """CREATE TABLE IF NOT EXISTS contacts (
+    person_key TEXT PRIMARY KEY REFERENCES people(person_key),
+    decision TEXT NOT NULL, returned_name TEXT, name_match TEXT, litigator INTEGER,
+    phone TEXT, phone_type TEXT, phone_dnc INTEGER, emails TEXT,
+    credits INTEGER, provider_request_id TEXT, raw_scrubbed TEXT, created_at TEXT NOT NULL)"""
+
+
+def lookup(con, cfg, row: dict, *, post) -> dict:
+    """Paid call for one person. `post(path, body) -> dict` does the HTTP.
+
+    row: person_key, full_name, first, last, address, city, zip.
+    """
+    from pipeline import db, spend
+    con.execute(SCHEMA)
+    rid = f"tracerfy-lookup-{row['person_key']}"
+    spend.reserve(con, cfg, provider="tracerfy", person_key=row["person_key"], request_id=rid,
+                  est_cost=CREDITS_PER_HIT * USD_PER_CREDIT)
+    body = {"address": row["address"], "city": row["city"], "state": "FL", "zip": row["zip"],
+            "find_owner": False, "first_name": row["first"], "last_name": row["last"]}
+    try:
+        resp = post(LOOKUP_PATH, body)
+    except Exception:
+        spend.settle(con, rid, charged=False, cost_usd=0)
+        raise
+    credits = int(resp.get("credits_deducted") or 0)
+    spend.settle(con, rid, charged=credits > 0, cost_usd=credits * USD_PER_CREDIT)
+    persons = resp.get("persons") or []
+    res = choose(persons, row["full_name"]) if persons else {"decision": "miss"}
+    con.execute("INSERT OR REPLACE INTO contacts VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)", (
+        row["person_key"], res["decision"], res.get("returned_name"), res.get("name_match"),
+        int(bool(res.get("litigator"))), res.get("phone"), res.get("phone_type"),
+        None if res.get("phone_dnc") is None else int(res["phone_dnc"]), json.dumps(res.get("emails", [])),
+        credits, (resp.get("meta") or {}).get("request_id"), json.dumps([scrub(p) for p in persons]), db.now()))
+    if res["decision"] == "never_upload_litigator":
+        con.execute("UPDATE people SET never_upload=1 WHERE person_key=?", (row["person_key"],))
+    con.commit()
+    return {"decision": res["decision"], "credits": credits}

@@ -32,7 +32,8 @@ def reserve(con, cfg: dict, *, provider: str, person_key: str, request_id: str, 
     s = cfg["spend"]
     if not s["paid_calls_enabled"] or os.environ.get("BIG34_ALLOW_SPEND") != "yes":
         raise SpendBlocked("Paid calls are switched off. Javier must approve spending first.")
-    if con.execute("SELECT 1 FROM spend WHERE request_id=?", (request_id,)).fetchone():
+    prev = con.execute("SELECT status FROM spend WHERE request_id=?", (request_id,)).fetchone()
+    if prev and prev[0] != "failed":
         raise SpendBlocked(f"Request {request_id} already recorded; not repeating.")
     window = datetime.now(timezone.utc) - timedelta(days=int(s["no_repeat_lookup_months"] * 30.5))
     if con.execute(
@@ -42,6 +43,8 @@ def reserve(con, cfg: dict, *, provider: str, person_key: str, request_id: str, 
         raise SpendBlocked("Already looked up within the no-repeat window.")
     if week_spend(con) + est_cost > s["weekly_cap_usd"]:
         raise SpendBlocked("Weekly spend cap would be exceeded.")
+    if prev:  # earlier attempt failed without a charge: retry under the same id
+        con.execute("DELETE FROM spend WHERE request_id=?", (request_id,))
     con.execute(
         "INSERT INTO spend (person_key, provider, request_id, status, cost_usd, created_at) VALUES (?,?,?,?,?,?)",
         (person_key, provider, request_id, "reserved", est_cost, db.now()),
