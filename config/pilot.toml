@@ -1,0 +1,39 @@
+# Florida pilot settings. No secrets and no personal data in this file.
+# API keys come from environment variables only (see README).
+
+[pilot]
+state = "FL"
+target_added = 25
+max_candidates_researched = 100
+max_per_firm = 7
+
+[firms]
+Big3 = ["McKinsey", "BCG", "Bain"]
+Big4 = ["Deloitte", "PwC", "EY", "KPMG"]
+
+[titles]
+# Accepted for the pilot. "Principal" only counts at a Big 4 firm.
+accepted = ["Partner", "Senior Partner", "Managing Director & Partner", "Managing Director and Partner"]
+accepted_big4_only = ["Principal"]
+# Explicitly below the bar for the pilot (rejected for seniority).
+below_bar = ["Managing Director", "Director", "Senior Manager", "Manager", "Senior Associate", "Associate", "Analyst", "Senior", "Staff"]
+
+[evidence]
+pcaob_lookback_months = 24
+current_employment_max_age_months = 12
+
+[spend]
+weekly_cap_usd = 50.00
+# Pilot is manual: every paid call also needs explicit approval.
+paid_calls_enabled = false
+no_repeat_lookup_months = 6
+
+[ghl]
+# Writes are off until Javier approves step 5. Dry run only.
+writes_enabled = false
+tags = { Big3 = "Big3", Big4 = "Big4" }
+reserved_tags = ["IPO", "IntlBroker"]
+
+[address]
+nal_year = "2026F"
+nal_base_url = "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Tax%20Roll%20Data%20Files/NAL"

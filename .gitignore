@@ -1,0 +1,19 @@
+# Personal data and secrets never go in this repo.
+data/
+private/
+*.db
+*.sqlite
+*.sqlite3
+*.csv
+*.tsv
+*.xlsx
+*.zip
+*.json
+!config/*.example.json
+.env
+.env.*
+*.key
+*.pem
+__pycache__/
+*.pyc
+.pytest_cache/
