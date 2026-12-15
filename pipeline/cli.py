@@ -107,6 +107,21 @@ def cmd_candidates(args) -> None:
     print(counts_md)
 
 
+def cmd_dry_run(args) -> None:
+    from . import db as dbm
+    from .dryrun import report_counts, report_private, run
+    cfg = load_config()
+    d = data_dir()
+    with dbm.connect(d / "pipeline.db") as con:
+        res = run(con, cfg)
+    (d / "step4_dryrun_private.md").write_text(report_private(res) + "\n")
+    counts = report_counts(res)
+    (d / "step4_counts.md").write_text(f"# Step 4 dry run: counts only\n\n{counts}\n\n"
+                                       f"Max Tracerfy cost (ready group): ${res['max_usd']:.2f}. "
+                                       f"With review group: ${res['max_usd_incl_review']:.2f}.\n")
+    print(counts)
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -118,6 +133,7 @@ def main(argv=None) -> int:
     cc = sub.add_parser("candidates")
     cc.add_argument("--today")
     cc.set_defaults(fn=cmd_candidates)
+    sub.add_parser("dry-run").set_defaults(fn=cmd_dry_run)
     args = p.parse_args(argv)
     args.fn(args)
     return 0

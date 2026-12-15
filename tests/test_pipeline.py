@@ -5,7 +5,7 @@ import pytest
 
 from pipeline import db, spend
 from pipeline.config import load_config
-from pipeline.contacts.tracerfy import scrub
+from pipeline.contacts.tracerfy import build_request, parse_result, scrub
 from pipeline.ghl.client import GHLWriteBlocked, plan_contact, send
 from pipeline.names import parse_nal_owner, parse_person, same_person_name
 from pipeline.rules import Step1Facts, evaluate
@@ -97,3 +97,58 @@ def test_ghl_blocked_and_tag_last():
 
 def test_scrub_drops_dob_and_relatives():
     assert scrub({"phone": "1", "DOB": "x", "relatives": []}) == {"phone": "1"}
+
+
+# ---- address matching (made-up names) ----
+from pipeline.address.run import grade, owner_variants
+
+
+def _h(owner, homestead=True, county="Dade", parcel="1", verdict="name"):
+    return {"owner_raw": owner, "homestead": homestead, "county": county, "parcel": parcel, "verdict": verdict}
+
+
+def test_owner_variants_double_surname_and_entities():
+    firsts = {v.first for v in owner_variants("PEREZ GOMEZ JOSE A")}
+    assert {"GOMEZ", "JOSE"} <= firsts
+    assert owner_variants("SUNNY BAY HOLDINGS LLC") == []
+    assert owner_variants("CONFIDENTIAL") == []
+
+
+def test_grade_levels():
+    metro = ["Dade", "Broward"]
+    assert grade([], metro)[0] == "none"
+    assert grade([_h("DOE JANE")], metro)[0] == "good"
+    assert grade([_h("DOE JANE Q", verdict="name+middle")], metro)[0] == "strong"
+    assert grade([_h("DOE JANE", homestead=False)], metro)[0] == "weak"
+    assert grade([_h("DOE JANE", county="Leon")], metro)[0] == "weak"
+    assert grade([_h("DOE JANE", parcel="1"), _h("DOE JANE R", parcel="2")], metro)[0] == "weak"
+    assert grade([_h(f"DOE JANE {c}", parcel=c) for c in "ABCD"], metro)[0] == "weak"
+
+
+DOMAIN = "@" + "example.com"
+
+
+def _rec(first, last, litigator=False):
+    return {"first_name": first, "last_name": last, "full_dataset": {
+        "dob": "1980-01", "age": 46, "litigator": litigator,
+        "phones": [{"number": "5550000002", "type": "Landline", "dnc": False, "rank": 1},
+                   {"number": "5550000001", "type": "Mobile", "dnc": True, "rank": 2}],
+        "emails": [{"email": "b" + DOMAIN, "rank": 2}, {"email": "a" + DOMAIN, "rank": 1}]}}
+
+
+def test_tracerfy_parse_prefers_mobile_and_keeps_dnc():
+    r = parse_result(_rec("Pat", "Quill"), "Pat Quill")
+    assert r["decision"] == "ok" and r["phone"] == "5550000001" and r["phone_dnc"] is True
+    assert r["emails"] == ["a" + DOMAIN, "b" + DOMAIN]
+    assert "dob" not in str(r) and "age" not in r
+
+
+def test_tracerfy_rejects_other_person_and_flags_litigator():
+    assert parse_result(_rec("Sam", "Quill"), "Pat Quill")["decision"] == "reject_name_mismatch"
+    assert parse_result(_rec("Pat", "Quill", True), "Pat Quill")["decision"] == "never_upload_litigator"
+
+
+def test_tracerfy_request_uses_full_dataset():
+    req = build_request([{"person_key": "k", "first": "Pat", "last": "Quill", "address": "1 A St",
+                          "city": "Tampa", "state": "FL", "zip": "33601"}])
+    assert req["trace_type"] == "normal" and req["full_dataset"] == "true"
