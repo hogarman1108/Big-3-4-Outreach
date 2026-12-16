@@ -233,7 +233,7 @@ class FakeGHL:
             return {"tags": c["tags"]}
 
 
-GHL_IDS = {k: f"cf_{k}" for k in ("firm", "title", "practice", "tier", "match_strength", "data_source", "date_verified")}
+GHL_IDS = {k: f"cf_{k}" for k in ("title", "practice", "tier", "match_strength", "date_verified")}
 
 
 def _ghl_setup(tmp_path, monkeypatch, n=1, firm="EY"):
@@ -287,7 +287,7 @@ def test_ghl_duplicate_goes_to_review(tmp_path, monkeypatch):
 def test_ghl_readback_mismatch_blocks_tag(tmp_path, monkeypatch):
     from pipeline import batch
     cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
-    fake = FakeGHL(drop_field="cf_firm")
+    fake = FakeGHL(drop_field="cf_tier")
     assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "review_verify"}
     assert fake.contacts["c1"]["tags"] == []
 
@@ -319,3 +319,11 @@ def test_ghl_blocked_by_default(tmp_path, monkeypatch):
     monkeypatch.delenv("BIG34_ALLOW_GHL")
     with pytest.raises(GHLWriteBlocked):
         batch.run(con, cfg, GHL(FakeGHL(), "loc", GHL_IDS), 5)
+
+
+def test_resolve_custom_ids_names_missing_fields():
+    from pipeline.ghl.client import resolve_custom_ids
+    http = lambda m, p, params=None, body=None: {"customFields": [{"fieldKey": "contact.title", "id": "a1"}]}
+    assert resolve_custom_ids(http, "loc", {"title": "contact.title"}) == {"title": "a1"}
+    with pytest.raises(GHLWriteBlocked, match="contact.practice"):
+        resolve_custom_ids(http, "loc", {"title": "contact.title", "practice": "contact.practice"})

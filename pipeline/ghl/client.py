@@ -24,7 +24,7 @@ ALLOWED_FIELDS = [
 ]
 PHONE_FIELDS = {"phone", "phone_type", "dnc_result"}
 NATIVE = {"first_name": "firstName", "last_name": "lastName", "email": "email", "phone": "phone",
-          "city": "city", "state": "state", "time_zone": "timezone"}
+          "city": "city", "state": "state", "time_zone": "timezone", "firm": "companyName", "data_source": "source"}
 STEPS = ["dedupe_check", "create", "update_fields", "set_dnd", "read_back_verify", "add_tag"]
 
 SCHEMA = """CREATE TABLE IF NOT EXISTS ghl_writes (
@@ -65,6 +65,16 @@ def plan_contact(record: dict, tag: str, *, use_phones: bool = True) -> list[tup
     ]
 
 
+def resolve_custom_ids(http, location_id: str, field_keys: dict) -> dict:
+    """Read-only: map our field names to this location's custom field IDs by fieldKey."""
+    r = http("GET", f"/locations/{location_id}/customFields", params={"model": "contact"})
+    by_key = {f.get("fieldKey"): f.get("id") for f in r.get("customFields", [])}
+    missing = {k: v for k, v in field_keys.items() if v not in by_key}
+    if missing:
+        raise GHLWriteBlocked(f"Create these GHL custom fields first: {missing}")
+    return {k: by_key[v] for k, v in field_keys.items()}
+
+
 def writes_allowed(cfg: dict) -> None:
     if not cfg["ghl"]["writes_enabled"] or os.environ.get("BIG34_ALLOW_GHL") != "yes":
         raise GHLWriteBlocked("GHL writes are off. Javier must approve this step first.")
@@ -97,11 +107,9 @@ class GHL:
                     found.append(key)
         name = f"{fields.get('first_name', '')} {fields.get('last_name', '')}".strip()
         r = self.http("POST", "/contacts/search", body={"locationId": self.loc, "pageLimit": 20, "query": name})
-        firm_id = self.custom_ids.get("firm")
         for c in (r or {}).get("contacts", []):
             same_name = f"{c.get('firstName', '')} {c.get('lastName', '')}".strip().lower() == name.lower()
-            firms = {cf.get("value") for cf in c.get("customFields", []) if cf.get("id") == firm_id}
-            if same_name and fields.get("firm") in firms:
+            if same_name and (c.get("companyName") or "").lower() == str(fields.get("firm", "")).lower():
                 found.append("name+firm")
         return found
 

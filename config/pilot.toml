@@ -42,10 +42,11 @@ provider = "none"
 writes_enabled = false
 api_base = "https://services.leadconnectorhq.com"
 api_version = "2021-07-28"   # check against the docs at step 5
-location_id = ""             # Javier's sub-account ID (not secret); fill at step 5
+# location_id lives in BIG34_DATA_DIR/ghl_local.json (kept out of git)
 first_batch = 5              # step 5: add 5, Javier checks them
-# GHL custom field IDs, filled at step 5 from the location's custom fields.
-custom_fields = { firm = "", title = "", practice = "", tier = "", match_strength = "", data_source = "", date_verified = "" }
+# Custom fields by fieldKey; IDs are looked up read-only at run time.
+# firm -> built-in Company Name, data_source -> built-in Source.
+custom_fields = { title = "contact.title", practice = "contact.practice", tier = "contact.lead_tier", match_strength = "contact.match_strength", date_verified = "contact.date_verified" }
 tags = { Big3 = "Big3", Big4 = "Big4" }
 reserved_tags = ["IPO", "IntlBroker"]
 

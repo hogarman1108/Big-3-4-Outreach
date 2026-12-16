@@ -124,10 +124,12 @@ def cmd_dry_run(args) -> None:
 
 def _ghl(cfg):
     import urllib.parse, urllib.request
-    from .ghl.client import GHL
+    from .ghl.client import GHL, resolve_custom_ids
     g = cfg["ghl"]
-    if not g["location_id"] or not all(g["custom_fields"].values()):
-        raise SystemExit("Fill [ghl] location_id and custom_fields in config/pilot.toml first (step 5).")
+    local = data_dir() / "ghl_local.json"
+    if not local.exists():
+        raise SystemExit(f"Put {{\"location_id\": \"...\"}} in {local} first (step 5).")
+    location_id = json.loads(local.read_text())["location_id"]
 
     def http(method, path, params=None, body=None):
         url = g["api_base"] + path + ("?" + urllib.parse.urlencode(params) if params else "")
@@ -137,7 +139,7 @@ def _ghl(cfg):
                                               "User-Agent": "big34-pipeline/1.0"})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
-    return GHL(http, g["location_id"], g["custom_fields"])
+    return GHL(http, location_id, resolve_custom_ids(http, location_id, g["custom_fields"]))
 
 
 def cmd_add(args) -> None:
