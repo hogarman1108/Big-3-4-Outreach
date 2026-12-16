@@ -111,10 +111,11 @@ def run(cfg: dict, ghl, ledger_path: Path, *, max_add: int, max_fetch: int, live
     tag = cfg["ghl"]["tags"]["Big4"]
     tmp = Path(tempfile.mkdtemp()) / "run.db"
     db.init(tmp)
+    pending: list[tuple[str, str]] = []
     led_cm = ledger_path.open("a") if live else contextlib.nullcontext()
     with db.connect(tmp) as con, led_cm as led:
         for url in todo:
-            if counts["added"] >= max_add or counts["fetched"] >= max_fetch:
+            if counts["written"] >= max_add or counts["fetched"] >= max_fetch:
                 break
             page = fetch(url)
             counts["fetched"] += 1
@@ -128,10 +129,44 @@ def run(cfg: dict, ghl, ledger_path: Path, *, max_add: int, max_fetch: int, live
                     pk = key(url)
                     db.upsert_person(con, person_key=pk, full_name=f"{record['first_name']} {record['last_name']}",
                                      batch="daily", firm_found=FIRM)
-                    status = write_contact(con, cfg, ghl, pk, record, tag)
-                    outcome = {"done": "added", "review_duplicate": "duplicate"}.get(status, status)
+                    status = write_contact(con, cfg, ghl, pk, record, tag, defer_tag=True)
+                    if status != "review_duplicate":
+                        counts["written"] += 1  # anything created in GHL counts toward the cap
+                    if status == "pending_tag":
+                        pending.append((pk, url))
+                        continue  # ledger line written after tagging
+                    outcome = {"review_duplicate": "duplicate"}.get(status, status)
             counts[outcome] += 1
             if live:
                 led.write(f"{key(url)}\t{outcome}\t{today.isoformat()}\n")
                 led.flush()
+        if pending:
+            _tag_all(con, ghl, pending, tag, counts, led, today)
     return counts
+
+
+def _tag_all(con, ghl, pending, tag, counts, led, today) -> None:
+    """One wait for the account's automations, then strip their tags and add ours, per contact."""
+    from pipeline.ghl.client import GHLVerifyFailed
+    if ghl.strip_wait:
+        time.sleep(ghl.strip_wait)
+    for pk, url in pending:
+        cid = con.execute("select contact_id from ghl_writes where person_key=?", (pk,)).fetchone()[0]
+        try:
+            ghl.finish_tags(cid, tag, wait=False)
+            outcome = "added"
+        except GHLVerifyFailed:
+            outcome = "review_tags"
+        con.execute("update ghl_writes set last_step='add_tag', status=? where person_key=?",
+                    ("done" if outcome == "added" else outcome, pk))
+        counts[outcome] += 1
+        led.write(f"{key(url)}\t{outcome}\t{today.isoformat()}\n")
+        led.flush()
+    con.commit()
+    if ghl.strip_wait:  # re-check once: the automation must not have replaced our tag
+        time.sleep(15)
+        for pk, url in pending:
+            cid = con.execute("select contact_id from ghl_writes where person_key=?", (pk,)).fetchone()[0]
+            tags = {t.lower() for t in ghl.http("GET", f"/contacts/{cid}")["contact"].get("tags") or []}
+            if tag.lower() not in tags:
+                counts["tag_lost_on_recheck"] += 1

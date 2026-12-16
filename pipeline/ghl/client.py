@@ -151,18 +151,25 @@ class GHL:
     def add_tag(self, cid: str, tag: str) -> None:
         self.http("POST", f"/contacts/{cid}/tags", body={"tags": [tag]})
 
-    def finish_tags(self, cid: str, tag: str) -> None:
-        """Remove tags the account's automations add, then confirm only our tag is left (case-insensitive)."""
+    def finish_tags(self, cid: str, tag: str, wait: bool = True) -> None:
+        """Let the account's automations run first, strip their tags, THEN add ours.
+
+        Their automation replaces the whole tag list shortly after a contact is
+        created, so a tag added before it runs is lost (seen 2026-12-16).
+        """
         import time
-        if self.strip_tags:
+        if self.strip_wait and wait:
             time.sleep(self.strip_wait)
+        if self.strip_tags:
             self.http("DELETE", f"/contacts/{cid}/tags", body={"tags": sorted(self.strip_tags)})
+        self.add_tag(cid, tag)
+        if self.strip_wait and wait:
+            time.sleep(min(self.strip_wait, 15))
         tags = {t.lower() for t in self.http("GET", f"/contacts/{cid}")["contact"].get("tags") or []}
         if tag.lower() not in tags or tags & self.strip_tags:
             raise GHLVerifyFailed(f"tags after write: {sorted(tags)}")
 
-
-def write_contact(con, cfg: dict, ghl: GHL, person_key: str, record: dict, tag: str) -> str:
+def write_contact(con, cfg: dict, ghl: GHL, person_key: str, record: dict, tag: str, defer_tag: bool = False) -> str:
     """Run the plan for one person, resuming after the last finished step. Returns final status."""
     from pipeline import db
     writes_allowed(cfg)
@@ -207,7 +214,8 @@ def write_contact(con, cfg: dict, ghl: GHL, person_key: str, record: dict, tag: 
                 mark(step, "review_verify", str(e))
                 return "review_verify"
         elif step == "add_tag":
-            ghl.add_tag(cid, plan["add_tag"]["tag"])
+            if defer_tag:  # caller tags in bulk after one wait for the account's automations
+                return "pending_tag"
             try:
                 ghl.finish_tags(cid, plan["add_tag"]["tag"])
             except GHLVerifyFailed as e:

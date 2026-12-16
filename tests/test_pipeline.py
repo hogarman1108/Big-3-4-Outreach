@@ -347,14 +347,6 @@ def test_unverified_allowed_uses_top_email_and_marks_source(tmp_path, monkeypatc
     assert batch.select(con, cfg, 5) == []
 
 
-def test_automation_tags_are_stripped(tmp_path, monkeypatch):
-    from pipeline import batch
-    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
-    fake = FakeGHL(auto_tags=["new lead", "dnd"])
-    assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS, strip_tags=["new lead", "dnd"]), 5) == {"PAT0|QUILL|EY": "done"}
-    assert fake.contacts["c1"]["tags"] == ["big4lead"]
-
-
 def test_bio_work_email_first_tracerfy_second(tmp_path, monkeypatch):
     from pipeline import batch
     cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
@@ -408,3 +400,34 @@ def test_daily_dry_run_writes_nothing_and_respects_cap(tmp_path):
     c = daily.run(CFG, None, ledger, urls=list(pages), fetch=pages.get, delay=0, today=TODAY,
                   max_add=50, max_fetch=3, live=False)
     assert c["would_add"] == 3 and not ledger.exists()
+
+
+class ReplacingAutomationGHL(FakeGHL):
+    """Like the real account: an automation REPLACES the tag list after create, on the next read."""
+
+    def __call__(self, method, path, params=None, body=None):
+        out = super().__call__(method, path, params, body)
+        if method == "POST" and path == "/contacts/":
+            self.pending = out["contact"]["id"]
+        if method == "GET" and getattr(self, "pending", None) and path.endswith(self.pending):
+            self.contacts[self.pending]["tags"] = ["new lead", "dnd"]
+            self.pending = None
+        return out
+
+
+def test_tag_survives_replacing_automation_and_failures_count_toward_cap(tmp_path, monkeypatch):
+    from pipeline import daily
+    from pipeline.ghl.client import GHL
+    cfg = {**CFG, "ghl": {**CFG["ghl"], "writes_enabled": True}}
+    monkeypatch.setenv("BIG34_ALLOW_GHL", "yes")
+    dom = "@" + "deloitte.com"
+    pages = {f"u{i}": _bio(f"Pat{i} Quill", "Partner", f"p{i}" + dom) for i in range(5)}
+    fake = ReplacingAutomationGHL()
+    c = daily.run(cfg, GHL(fake, "loc", GHL_IDS, strip_tags=["new lead", "dnd"]), tmp_path / "s.txt",
+                  urls=list(pages), fetch=pages.get, delay=0, today=TODAY, max_add=2, max_fetch=50, live=True)
+    assert c["added"] == 2 and len(fake.contacts) == 2
+    assert all(x["tags"] == ["big4lead"] for x in fake.contacts.values())
+    broken = FakeGHL(drop_field="cf_title")  # every contact fails read-back
+    c = daily.run(cfg, GHL(broken, "loc", GHL_IDS), tmp_path / "s2.txt", urls=list(pages), fetch=pages.get,
+                  delay=0, today=TODAY, max_add=2, max_fetch=50, live=True)
+    assert len(broken.contacts) == 2  # stops at the cap even when writes fail
