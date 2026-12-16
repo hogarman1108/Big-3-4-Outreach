@@ -54,7 +54,7 @@ def to_record(r: dict, today: date) -> dict:
 
 
 def run(con, cfg, ghl, limit: int, today: date | None = None) -> dict:
-    tag_of = {f: t for t, fs in cfg["firms"].items() for f in fs}
+    tag_of = {f: cfg["ghl"]["tags"][t] for t, fs in cfg["firms"].items() for f in fs}
     results = {}
     for r in select(con, cfg, limit):
         results[r["person_key"]] = write_contact(con, cfg, ghl, r["person_key"], to_record(r, today or date.today()),

@@ -96,8 +96,9 @@ def _body(fields: dict, custom_ids: dict) -> dict:
 class GHL:
     """Thin client. `http(method, path, params=None, body=None) -> dict` does the I/O."""
 
-    def __init__(self, http, location_id: str, custom_ids: dict):
+    def __init__(self, http, location_id: str, custom_ids: dict, strip_tags=(), strip_wait: float = 0):
         self.http, self.loc, self.custom_ids = http, location_id, custom_ids
+        self.strip_tags, self.strip_wait = {t.lower() for t in strip_tags}, strip_wait
 
     def duplicates(self, fields: dict) -> list[str]:
         found = []
@@ -136,13 +137,23 @@ class GHL:
             bad.append("dnd_sms")
         if dnd["calls"] and (ds.get("Call") or {}).get("status") != "active":
             bad.append("dnd_calls")
-        if c.get("tags"):
+        if {t.lower() for t in c.get("tags") or []} - self.strip_tags:
             bad.append("has_tags_before_tagging")
         if bad:
             raise GHLVerifyFailed(f"read-back mismatch: {bad}")
 
     def add_tag(self, cid: str, tag: str) -> None:
         self.http("POST", f"/contacts/{cid}/tags", body={"tags": [tag]})
+
+    def finish_tags(self, cid: str, tag: str) -> None:
+        """Remove tags the account's automations add, then confirm only our tag is left (case-insensitive)."""
+        import time
+        if self.strip_tags:
+            time.sleep(self.strip_wait)
+            self.http("DELETE", f"/contacts/{cid}/tags", body={"tags": sorted(self.strip_tags)})
+        tags = {t.lower() for t in self.http("GET", f"/contacts/{cid}")["contact"].get("tags") or []}
+        if tag.lower() not in tags or tags & self.strip_tags:
+            raise GHLVerifyFailed(f"tags after write: {sorted(tags)}")
 
 
 def write_contact(con, cfg: dict, ghl: GHL, person_key: str, record: dict, tag: str) -> str:
@@ -155,7 +166,7 @@ def write_contact(con, cfg: dict, ghl: GHL, person_key: str, record: dict, tag: 
     fields = plan["update_fields"]
     row = con.execute("SELECT contact_id, last_step, status FROM ghl_writes WHERE person_key=?", (person_key,)).fetchone()
     cid, done = (row[0], row[1]) if row else (None, None)
-    if row and row[2] in ("done", "review_duplicate", "review_verify", "review_interrupted"):
+    if row and row[2] in ("done", "review_duplicate", "review_verify", "review_interrupted", "review_tags"):
         return row[2]
     if done == "creating":
         # Crashed during create: a contact may exist without our record of it. A person checks.
@@ -191,6 +202,11 @@ def write_contact(con, cfg: dict, ghl: GHL, person_key: str, record: dict, tag: 
                 return "review_verify"
         elif step == "add_tag":
             ghl.add_tag(cid, plan["add_tag"]["tag"])
+            try:
+                ghl.finish_tags(cid, plan["add_tag"]["tag"])
+            except GHLVerifyFailed as e:
+                mark(step, "review_tags", str(e))
+                return "review_tags"
         mark(step, "done" if step == "add_tag" else "in_progress")
     return "done"
 

@@ -51,8 +51,12 @@ first_batch = 5              # step 5: add 5, Javier checks them
 # firm -> built-in Company Name, data_source -> built-in Source.
 # Javier, 2026-12-16: only Big34Title and Match Strength; practice, tier and date verified dropped.
 custom_fields = { title = "contact.big34title", match_strength = "contact.match_strength" }
-tags = { Big3 = "Big3", Big4 = "Big4" }
+# Javier, 2026-12-16: tags renamed to Big3Lead / Big4Lead.
+tags = { Big3 = "Big3Lead", Big4 = "Big4Lead" }
 reserved_tags = ["IPO", "IntlBroker"]
+# Account automations add these to every new contact; the pilot removes them (Javier, 2026-12-16).
+strip_tags = ["new lead", "dnd"]
+strip_wait_seconds = 45
 
 [address]
 nal_year = "2026F"

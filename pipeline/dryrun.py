@@ -28,7 +28,7 @@ def run(con, cfg) -> dict:
     rows = _ready(con)
     ready = [r for r in rows if r["currency"] == "pass"]
     review = [r for r in rows if r["currency"] != "pass"]
-    tag_of = {f: t for t, fs in cfg["firms"].items() for f in fs}
+    tag_of = {f: cfg["ghl"]["tags"][t] for t, fs in cfg["firms"].items() for f in fs}
     tr_rows, plans = [], []
     for r in ready:
         first, *_, last = r["full_name"].split()

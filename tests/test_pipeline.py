@@ -201,8 +201,9 @@ def test_ghl_email_only_sends_no_phone():
 class FakeGHL:
     """In-memory stand-in for the GHL API. Records the order of calls."""
 
-    def __init__(self, existing_email=None, crash_on=None, drop_field=None):
+    def __init__(self, existing_email=None, crash_on=None, drop_field=None, auto_tags=()):
         self.calls, self.contacts, self.existing_email = [], {}, existing_email
+        self.auto_tags = list(auto_tags)
         self.crash_on, self.drop_field = crash_on, drop_field
 
     def __call__(self, method, path, params=None, body=None):
@@ -228,8 +229,12 @@ class FakeGHL:
             return {"contact": c}
         if method == "GET":
             return {"contact": c}
+        if path.endswith("/tags") and method == "DELETE":
+            drop = {t.lower() for t in body["tags"]}
+            c["tags"] = [t for t in c["tags"] if t.lower() not in drop]
+            return {"tags": c["tags"]}
         if path.endswith("/tags"):
-            c["tags"] += body["tags"]
+            c["tags"] += [t.lower() for t in body["tags"]] + self.auto_tags  # GHL lowercases; automations add more
             return {"tags": c["tags"]}
 
 
@@ -268,10 +273,10 @@ def test_ghl_writes_in_order_tag_last_no_phone(tmp_path, monkeypatch):
     cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
     fake = FakeGHL()
     assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "done"}
-    order = [p for m, p in fake.calls if not p.startswith("/contacts/search")]
+    order = [p for m, p in fake.calls if m != "GET" and not p.startswith("/contacts/search")]
     assert order[0] == "/contacts/" and order[-1].endswith("/tags")
     c = fake.contacts["c1"]
-    assert c["tags"] == ["Big4"] and c["dndSettings"]["SMS"]["status"] == "active"
+    assert c["tags"] == ["big4lead"] and c["dndSettings"]["SMS"]["status"] == "active"
     assert c["dndSettings"]["Call"]["status"] == "active" and "phone" not in c
     assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {}  # rerun adds nobody twice
 
@@ -301,8 +306,8 @@ def test_ghl_crash_before_tag_resumes_without_duplicate(tmp_path, monkeypatch):
     fake.crash_on = None
     from pipeline.ghl.client import write_contact
     rec = batch.to_record({**batch.eligible(con, cfg)[0]}, TODAY)
-    assert write_contact(con, cfg, GHL(fake, "loc", GHL_IDS), "PAT0|QUILL|EY", rec, "Big4") == "done"
-    assert len(fake.contacts) == 1 and fake.contacts["c1"]["tags"] == ["Big4"]
+    assert write_contact(con, cfg, GHL(fake, "loc", GHL_IDS), "PAT0|QUILL|EY", rec, "Big4Lead") == "done"
+    assert len(fake.contacts) == 1 and fake.contacts["c1"]["tags"] == ["big4lead"]
 
 
 def test_batch_caps_per_firm_and_holds_unverified(tmp_path, monkeypatch):
@@ -340,3 +345,11 @@ def test_unverified_allowed_uses_top_email_and_marks_source(tmp_path, monkeypatc
     assert batch.to_record(r, TODAY)["data_source"].endswith("(email unverified)")
     cfg = {**cfg, "verify": {"provider": "none", "allow_unverified": False}}
     assert batch.select(con, cfg, 5) == []
+
+
+def test_automation_tags_are_stripped(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    fake = FakeGHL(auto_tags=["new lead", "dnd"])
+    assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS, strip_tags=["new lead", "dnd"]), 5) == {"PAT0|QUILL|EY": "done"}
+    assert fake.contacts["c1"]["tags"] == ["big4lead"]

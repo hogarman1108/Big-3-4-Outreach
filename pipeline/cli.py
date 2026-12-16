@@ -139,7 +139,8 @@ def _ghl(cfg):
                                               "User-Agent": "big34-pipeline/1.0"})
         with urllib.request.urlopen(req, timeout=60) as r:
             return json.load(r)
-    return GHL(http, location_id, resolve_custom_ids(http, location_id, g["custom_fields"]))
+    return GHL(http, location_id, resolve_custom_ids(http, location_id, g["custom_fields"]),
+               strip_tags=g.get("strip_tags", []), strip_wait=g.get("strip_wait_seconds", 0))
 
 
 def cmd_add(args) -> None:
