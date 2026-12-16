@@ -58,7 +58,9 @@ Duplicate check (email, then name + firm) -> create -> fill fields -> DND -> rea
 back and compare -> add tag last (separate add-tags call; tags in a create/update
 body replace existing tags). Duplicates, read-back mismatches and a crash during
 create go to review. Each step is logged, so a rerun resumes without duplicates.
-Max 7 per firm, 25 in total. Step 5 needs `ghl.location_id` and the custom field IDs.
+Max 7 per firm, 25 in total. Fields sent: name, email, city, state, time zone, firm
+(Company Name), data source (Source), title (Big34Title), match strength. The location
+ID lives in `BIG34_DATA_DIR/ghl_local.json`; custom field IDs are looked up read-only.
 
 ## Sources and access notes
 

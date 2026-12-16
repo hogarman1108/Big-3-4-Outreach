@@ -46,7 +46,8 @@ api_version = "2021-07-28"   # check against the docs at step 5
 first_batch = 5              # step 5: add 5, Javier checks them
 # Custom fields by fieldKey; IDs are looked up read-only at run time.
 # firm -> built-in Company Name, data_source -> built-in Source.
-custom_fields = { title = "contact.title", practice = "contact.practice", tier = "contact.lead_tier", match_strength = "contact.match_strength", date_verified = "contact.date_verified" }
+# Javier, 2026-12-16: only Big34Title and Match Strength; practice, tier and date verified dropped.
+custom_fields = { title = "contact.big34title", match_strength = "contact.match_strength" }
 tags = { Big3 = "Big3", Big4 = "Big4" }
 reserved_tags = ["IPO", "IntlBroker"]
 

@@ -18,9 +18,10 @@ import json
 import os
 
 FORBIDDEN_FIELDS = {"home_address", "address", "address1", "age", "dob", "date_of_birth", "relatives"}
+# Javier, 2026-12-16: practice, tier and date_verified are not sent (kept in the private DB only).
 ALLOWED_FIELDS = [
-    "first_name", "last_name", "email", "phone", "phone_type", "firm", "title", "practice",
-    "city", "state", "time_zone", "tier", "match_strength", "data_source", "date_verified", "dnc_result",
+    "first_name", "last_name", "email", "phone", "phone_type", "firm", "title",
+    "city", "state", "time_zone", "match_strength", "data_source", "dnc_result",
 ]
 PHONE_FIELDS = {"phone", "phone_type", "dnc_result"}
 NATIVE = {"first_name": "firstName", "last_name": "lastName", "email": "email", "phone": "phone",

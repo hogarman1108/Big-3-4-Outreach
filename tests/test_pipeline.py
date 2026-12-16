@@ -233,7 +233,7 @@ class FakeGHL:
             return {"tags": c["tags"]}
 
 
-GHL_IDS = {k: f"cf_{k}" for k in ("title", "practice", "tier", "match_strength", "date_verified")}
+GHL_IDS = {k: f"cf_{k}" for k in ("title", "match_strength")}
 
 
 def _ghl_setup(tmp_path, monkeypatch, n=1, firm="EY"):
@@ -287,7 +287,7 @@ def test_ghl_duplicate_goes_to_review(tmp_path, monkeypatch):
 def test_ghl_readback_mismatch_blocks_tag(tmp_path, monkeypatch):
     from pipeline import batch
     cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
-    fake = FakeGHL(drop_field="cf_tier")
+    fake = FakeGHL(drop_field="cf_match_strength")
     assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "review_verify"}
     assert fake.contacts["c1"]["tags"] == []
 
