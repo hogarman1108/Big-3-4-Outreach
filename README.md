@@ -56,7 +56,7 @@ python -m pipeline.cli report --outcomes FILLED.csv   # import call/email outcom
   "(email unverified)".
 - **Two emails** (2026-12-16): a work email published on the firm bio is primary, the
   top Tracerfy email is additional; Javier confirmed the workflow emails both.
-- **Tags** `Big3Lead` / `Big4Lead`; account automations' `new lead` and `dnd` tags are
+- **Tags** `Big3` / `Big4`; account automations' `new lead` and `dnd` tags are
   removed after tagging (DND settings stay on).
 
 ## GHL write rules

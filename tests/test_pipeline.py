@@ -276,7 +276,7 @@ def test_ghl_writes_in_order_tag_last_no_phone(tmp_path, monkeypatch):
     order = [p for m, p in fake.calls if m != "GET" and not p.startswith("/contacts/search")]
     assert order[0] == "/contacts/" and order[-1].endswith("/tags")
     c = fake.contacts["c1"]
-    assert c["tags"] == ["big4lead"] and c["dndSettings"]["SMS"]["status"] == "active"
+    assert c["tags"] == ["big4"] and c["dndSettings"]["SMS"]["status"] == "active"
     assert c["dndSettings"]["Call"]["status"] == "active" and "phone" not in c
     assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {}  # rerun adds nobody twice
 
@@ -306,8 +306,8 @@ def test_ghl_crash_before_tag_resumes_without_duplicate(tmp_path, monkeypatch):
     fake.crash_on = None
     from pipeline.ghl.client import write_contact
     rec = batch.to_record({**batch.eligible(con, cfg)[0]}, TODAY)
-    assert write_contact(con, cfg, GHL(fake, "loc", GHL_IDS), "PAT0|QUILL|EY", rec, "Big4Lead") == "done"
-    assert len(fake.contacts) == 1 and fake.contacts["c1"]["tags"] == ["big4lead"]
+    assert write_contact(con, cfg, GHL(fake, "loc", GHL_IDS), "PAT0|QUILL|EY", rec, "Big4") == "done"
+    assert len(fake.contacts) == 1 and fake.contacts["c1"]["tags"] == ["big4"]
 
 
 def test_batch_caps_per_firm_and_holds_unverified(tmp_path, monkeypatch):
@@ -426,7 +426,7 @@ def test_tag_survives_replacing_automation_and_failures_count_toward_cap(tmp_pat
     c = daily.run(cfg, GHL(fake, "loc", GHL_IDS, strip_tags=["new lead", "dnd"]), tmp_path / "s.txt",
                   urls=list(pages), fetch=pages.get, delay=0, today=TODAY, max_add=2, max_fetch=50, live=True)
     assert c["added"] == 2 and len(fake.contacts) == 2
-    assert all(x["tags"] == ["big4lead"] for x in fake.contacts.values())
+    assert all(x["tags"] == ["big4"] for x in fake.contacts.values())
     broken = FakeGHL(drop_field="cf_title")  # every contact fails read-back
     c = daily.run(cfg, GHL(broken, "loc", GHL_IDS), tmp_path / "s2.txt", urls=list(pages), fetch=pages.get,
                   delay=0, today=TODAY, max_add=2, max_fetch=50, live=True)
