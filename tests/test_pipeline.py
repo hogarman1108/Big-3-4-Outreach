@@ -353,3 +353,15 @@ def test_automation_tags_are_stripped(tmp_path, monkeypatch):
     fake = FakeGHL(auto_tags=["new lead", "dnd"])
     assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS, strip_tags=["new lead", "dnd"]), 5) == {"PAT0|QUILL|EY": "done"}
     assert fake.contacts["c1"]["tags"] == ["big4lead"]
+
+
+def test_bio_work_email_first_tracerfy_second(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    db.add_evidence(con, "PAT0|QUILL|EY", claim="work_email", value="pat.work" + DOMAIN, source_url="u",
+                    source_kind="firm_bio", strength="primary")
+    con.commit()
+    fake = FakeGHL()
+    assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "done"}
+    c = fake.contacts["c1"]
+    assert c["email"] == "pat.work" + DOMAIN and c["additionalEmails"] == [{"email": "p0" + DOMAIN}]

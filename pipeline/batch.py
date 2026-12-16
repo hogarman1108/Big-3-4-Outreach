@@ -19,7 +19,10 @@ def eligible(con, cfg) -> list[dict]:
     out = []
     for r in rows:
         tier, email, reason = tier_for(dict(r), bool(r["never_upload"]), cfg)
-        out.append({**dict(r), "tier": tier, "email": email, "tier_reason": reason})
+        work = con.execute("select value from evidence where person_key=? and claim='work_email' "
+                           "order by id desc limit 1", (r["person_key"],)).fetchone()
+        out.append({**dict(r), "tier": tier, "email": email, "tier_reason": reason,
+                    "work_email": work[0] if work else None})
     return out
 
 
@@ -46,7 +49,14 @@ def select(con, cfg, limit: int) -> list[dict]:
 def to_record(r: dict, today: date) -> dict:
     title = r["title_found"] or ""
     first, *_, last = r["full_name"].split()
-    return {"first_name": first, "last_name": last, "email": r["email"], "firm": r["firm_found"], "title": title,
+    # Javier, 2026-12-16: a work email published on the firm bio goes first; the
+    # top Tracerfy email is kept as a second address. Both copied verbatim.
+    work = r.get("work_email")
+    primary, extra = (work, r["email"]) if work else (r["email"], None)
+    if extra and extra.lower() == primary.lower():
+        extra = None
+    rec = {"additional_email": extra} if extra else {}
+    return rec | {"first_name": first, "last_name": last, "email": primary, "firm": r["firm_found"], "title": title,
             "practice": title.split(",", 1)[1].strip() if "," in title else "",
             "city": r["office_city"], "state": "FL", "time_zone": "America/Chicago" if r["county"] in CENTRAL_TZ_COUNTIES else "America/New_York",
             "tier": r["tier"], "match_strength": r["level"], "data_source": "FL DOR NAL + Tracerfy" + (" (email unverified)" if r["tier_reason"] == "email_unverified_allowed" else ""),

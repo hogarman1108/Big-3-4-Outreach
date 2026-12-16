@@ -20,7 +20,7 @@ import os
 FORBIDDEN_FIELDS = {"home_address", "address", "address1", "age", "dob", "date_of_birth", "relatives"}
 # Javier, 2026-12-16: practice, tier and date_verified are not sent (kept in the private DB only).
 ALLOWED_FIELDS = [
-    "first_name", "last_name", "email", "phone", "phone_type", "firm", "title",
+    "first_name", "last_name", "email", "additional_email", "phone", "phone_type", "firm", "title",
     "city", "state", "time_zone", "match_strength", "data_source", "dnc_result",
 ]
 PHONE_FIELDS = {"phone", "phone_type", "dnc_result"}
@@ -83,9 +83,11 @@ def writes_allowed(cfg: dict) -> None:
 
 def _body(fields: dict, custom_ids: dict) -> dict:
     body = {NATIVE[k]: v for k, v in fields.items() if k in NATIVE}
+    if fields.get("additional_email"):  # docs: send the primary email in the same request
+        body["additionalEmails"] = [{"email": fields["additional_email"]}]
     custom = [{"id": custom_ids[k], "field_value": v} for k, v in fields.items()
               if k not in NATIVE and k in custom_ids]
-    missing = [k for k in fields if k not in NATIVE and k not in custom_ids]
+    missing = [k for k in fields if k not in NATIVE and k not in custom_ids and k != "additional_email"]
     if missing:
         raise GHLWriteBlocked(f"No GHL custom field mapped for: {missing}")
     if custom:
@@ -130,6 +132,10 @@ class GHL:
     def read_back(self, cid: str, fields: dict, dnd: dict) -> None:
         c = self.http("GET", f"/contacts/{cid}")["contact"]
         bad = [k for k, api in NATIVE.items() if k in fields and str(c.get(api) or "").lower() != str(fields[k]).lower()]
+        if fields.get("additional_email"):
+            extra = [(a.get("email") if isinstance(a, dict) else a) or "" for a in c.get("additionalEmails") or []]
+            if fields["additional_email"].lower() not in [e.lower() for e in extra]:
+                bad.append("additional_email")
         got = {cf.get("id"): cf.get("value") for cf in c.get("customFields", [])}
         bad += [k for k, v in fields.items() if k in self.custom_ids and str(got.get(self.custom_ids[k])) != str(v)]
         ds = c.get("dndSettings") or {}
