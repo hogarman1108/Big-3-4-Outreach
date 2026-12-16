@@ -36,6 +36,9 @@ use_phones = false
 # Javier, 2026-12-15: verifier dropped for now. With "none", no email counts
 # as verified, so nobody reaches a tier that can be added to GHL.
 provider = "none"
+# Javier, 2026-12-16: add unverified emails. Only the top-ranked Tracerfy email is
+# used, and the contact's Source says "email unverified".
+allow_unverified = true
 
 [ghl]
 # Writes are off until Javier approves step 5. Dry run only.

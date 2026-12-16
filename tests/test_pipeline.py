@@ -327,3 +327,16 @@ def test_resolve_custom_ids_names_missing_fields():
     assert resolve_custom_ids(http, "loc", {"title": "contact.title"}) == {"title": "a1"}
     with pytest.raises(GHLWriteBlocked, match="contact.practice"):
         resolve_custom_ids(http, "loc", {"title": "contact.title", "practice": "contact.practice"})
+
+
+def test_unverified_allowed_uses_top_email_and_marks_source(tmp_path, monkeypatch):
+    from pipeline import batch
+    cfg, con, GHL = _ghl_setup(tmp_path, monkeypatch)
+    cfg = {**cfg, "verify": {"provider": "none", "allow_unverified": True}}
+    monkeypatch.setattr("pipeline.tiers.verify", lambda emails, cfg: {e: "unverified" for e in emails})
+    con.execute("update contacts set emails=?", (json.dumps(["top" + DOMAIN, "second" + DOMAIN]),))
+    (r,) = batch.select(con, cfg, 5)
+    assert r["email"] == "top" + DOMAIN
+    assert batch.to_record(r, TODAY)["data_source"].endswith("(email unverified)")
+    cfg = {**cfg, "verify": {"provider": "none", "allow_unverified": False}}
+    assert batch.select(con, cfg, 5) == []

@@ -49,7 +49,7 @@ def to_record(r: dict, today: date) -> dict:
     return {"first_name": first, "last_name": last, "email": r["email"], "firm": r["firm_found"], "title": title,
             "practice": title.split(",", 1)[1].strip() if "," in title else "",
             "city": r["office_city"], "state": "FL", "time_zone": "America/Chicago" if r["county"] in CENTRAL_TZ_COUNTIES else "America/New_York",
-            "tier": r["tier"], "match_strength": r["level"], "data_source": "FL DOR NAL + Tracerfy",
+            "tier": r["tier"], "match_strength": r["level"], "data_source": "FL DOR NAL + Tracerfy" + (" (email unverified)" if r["tier_reason"] == "email_unverified_allowed" else ""),
             "date_verified": today.isoformat()}
 
 

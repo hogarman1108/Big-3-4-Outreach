@@ -28,4 +28,6 @@ def tier_for(contact: dict, never_upload: bool, cfg: dict) -> tuple[str, str | N
     for e in emails:
         if status.get(e) == VALID:
             return "B", e, "verified_email"
+    if cfg["verify"].get("allow_unverified") and all(v == "unverified" for v in status.values()):
+        return "B", emails[0], "email_unverified_allowed"  # Javier's decision, 2026-12-16
     return "review", None, "email_unverified"
