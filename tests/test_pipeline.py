@@ -365,3 +365,46 @@ def test_bio_work_email_first_tracerfy_second(tmp_path, monkeypatch):
     assert batch.run(con, cfg, GHL(fake, "loc", GHL_IDS), 5) == {"PAT0|QUILL|EY": "done"}
     c = fake.contacts["c1"]
     assert c["email"] == "pat.work" + DOMAIN and c["additionalEmails"] == [{"email": "p0" + DOMAIN}]
+
+
+def _bio(name, title, email=None, country="United States", region="Texas", city="Dallas"):
+    ld = json.dumps({"@type": "Person", "name": name, "jobTitle": title,
+                     "address": {"addressLocality": city, "addressRegion": region, "addressCountry": country}})
+    mail = f'<a href="mailto:{email}">Email</a>' if email else ""
+    return f'<script type="application/ld+json">{ld}</script>{mail}'
+
+
+def test_daily_adds_partners_with_bio_email_and_skips_seen(tmp_path, monkeypatch):
+    from pipeline import daily
+    from pipeline.ghl.client import GHL
+    cfg = {**CFG, "ghl": {**CFG["ghl"], "writes_enabled": True}}
+    monkeypatch.setenv("BIG34_ALLOW_GHL", "yes")
+    dom = "@" + "deloitte.com"
+    pages = {"u1": _bio("Pat Quill", "Partner | Audit", "pquill" + dom),
+             "u2": _bio("Sam Reed", "Senior Manager", "sreed" + dom),
+             "u3": _bio("Lee Moss", "Principal | Consulting"),
+             "u4": _bio("Ana Ruiz", "Partner", "aruiz" + dom, country="Canada"),
+             "u5": _bio("Kim Park", "Managing Director and Partner", "kpark" + dom, region="California")}
+    fake = FakeGHL()
+    ledger = tmp_path / "seen.txt"
+    run = lambda **kw: daily.run(cfg, GHL(fake, "loc", GHL_IDS), ledger, urls=list(pages), fetch=pages.get,
+                                 delay=0, today=TODAY, **kw)
+    c = run(max_add=50, max_fetch=100, live=True)
+    assert c["added"] == 2 and c["below_bar"] == 1 and c["no_email"] == 1 and c["non_us"] == 1
+    emails = sorted(x["email"] for x in fake.contacts.values())
+    assert emails == ["kpark" + dom, "pquill" + dom]
+    assert {x["timezone"] for x in fake.contacts.values()} == {"America/Chicago", "America/Los_Angeles"}
+    text = ledger.read_text()
+    assert "Quill" not in text and "deloitte" not in text and "u1" not in text
+    assert run(max_add=50, max_fetch=100, live=True)["fetched"] == 0  # nothing re-read next day
+    assert len(fake.contacts) == 2
+
+
+def test_daily_dry_run_writes_nothing_and_respects_cap(tmp_path):
+    from pipeline import daily
+    dom = "@" + "deloitte.com"
+    pages = {f"u{i}": _bio(f"Pat{i} Quill", "Partner", f"p{i}" + dom) for i in range(5)}
+    ledger = tmp_path / "seen.txt"
+    c = daily.run(CFG, None, ledger, urls=list(pages), fetch=pages.get, delay=0, today=TODAY,
+                  max_add=50, max_fetch=3, live=False)
+    assert c["would_add"] == 3 and not ledger.exists()

@@ -126,10 +126,13 @@ def _ghl(cfg):
     import urllib.parse, urllib.request
     from .ghl.client import GHL, resolve_custom_ids
     g = cfg["ghl"]
-    local = data_dir() / "ghl_local.json"
-    if not local.exists():
-        raise SystemExit(f"Put {{\"location_id\": \"...\"}} in {local} first (step 5).")
-    location_id = json.loads(local.read_text())["location_id"]
+    import os
+    location_id = os.environ.get("GHL_LOCATION_ID")
+    if not location_id:
+        local = data_dir() / "ghl_local.json"
+        if not local.exists():
+            raise SystemExit(f"Set GHL_LOCATION_ID or put {{\"location_id\": \"...\"}} in {local}.")
+        location_id = json.loads(local.read_text())["location_id"]
 
     def http(method, path, params=None, body=None):
         url = g["api_base"] + path + ("?" + urllib.parse.urlencode(params) if params else "")
@@ -169,6 +172,31 @@ def cmd_report(args) -> None:
     print(f"\noutcomes template rows: {n}")
 
 
+def cmd_daily(args) -> None:
+    """Daily Deloitte bio-email run. --live writes to GHL and the ledger."""
+    import os
+    from pathlib import Path
+    from .daily import run
+    cfg = load_config()
+    if args.live:
+        if os.environ.get("BIG34_ALLOW_GHL") != "yes":
+            raise SystemExit("Live run needs BIG34_ALLOW_GHL=yes.")
+        cfg = {**cfg, "ghl": {**cfg["ghl"], "writes_enabled": True}}  # Javier approved the daily run, 2026-12-16
+        ghl = _ghl(cfg)
+    else:
+        ghl = None
+    ledger = Path(__file__).resolve().parent.parent / "ledger" / "seen.txt"
+    d = cfg["daily"]
+    counts = run(cfg, ghl, ledger, max_add=args.max_add or d["max_add"], max_fetch=args.max_fetch or d["max_fetch"],
+                 live=args.live)
+    line = " ".join(f"{k}={v}" for k, v in sorted(counts.items()))
+    print(line)
+    if args.live:
+        from datetime import date
+        with (ledger.parent / "runs.txt").open("a") as f:
+            f.write(f"{date.today().isoformat()} {line}\n")
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(prog="pipeline")
     sub = p.add_subparsers(dest="cmd", required=True)
@@ -184,6 +212,11 @@ def main(argv=None) -> int:
     ad = sub.add_parser("add")
     ad.add_argument("--limit", type=int)
     ad.set_defaults(fn=cmd_add)
+    dl = sub.add_parser("daily")
+    dl.add_argument("--live", action="store_true")
+    dl.add_argument("--max-add", type=int)
+    dl.add_argument("--max-fetch", type=int)
+    dl.set_defaults(fn=cmd_daily)
     rp = sub.add_parser("report")
     rp.add_argument("--outcomes", help="filled outcomes CSV to import")
     rp.set_defaults(fn=cmd_report)

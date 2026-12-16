@@ -61,3 +61,9 @@ strip_wait_seconds = 45
 [address]
 nal_year = "2026F"
 nal_base_url = "https://floridarevenue.com/property/dataportal/Documents/PTO%20Data%20Portal/Tax%20Roll%20Data%20Files/NAL"
+
+[daily]
+# Javier, 2026-12-16: wide net. Deloitte US partners whose bio publishes a work
+# email; no Tracerfy, no home addresses. Up to 50 new GHL contacts a day.
+max_add = 50
+max_fetch = 600   # bios read per run at most (about 2s apart)
