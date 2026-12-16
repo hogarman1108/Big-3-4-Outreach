@@ -52,6 +52,13 @@ python -m pipeline.cli report --outcomes FILLED.csv   # import call/email outcom
 - **Verifier dropped for now.** `verify.provider = "none"`: no email counts as
   verified, so nobody can be added until a verifier is chosen. The memo requires one.
 
+- **Unverified emails allowed** (2026-12-16): top-ranked Tracerfy email, Source says
+  "(email unverified)".
+- **Two emails** (2026-12-16): a work email published on the firm bio is primary, the
+  top Tracerfy email is additional; Javier confirmed the workflow emails both.
+- **Tags** `Big3Lead` / `Big4Lead`; account automations' `new lead` and `dnd` tags are
+  removed after tagging (DND settings stay on).
+
 ## GHL write rules
 
 Duplicate check (email, then name + firm) -> create -> fill fields -> DND -> read
