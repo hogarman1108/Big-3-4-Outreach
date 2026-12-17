@@ -431,3 +431,20 @@ def test_tag_survives_replacing_automation_and_failures_count_toward_cap(tmp_pat
     c = daily.run(cfg, GHL(broken, "loc", GHL_IDS), tmp_path / "s2.txt", urls=list(pages), fetch=pages.get,
                   delay=0, today=TODAY, max_add=2, max_fetch=50, live=True)
     assert len(broken.contacts) == 2  # stops at the cap even when writes fail
+
+
+def test_daily_window_rotates_through_all_bios(tmp_path):
+    from datetime import date, timedelta
+    from pipeline import daily
+    cfg = load_config()
+    cfg = {**cfg, "daily": {**cfg["daily"], "window": 4}}
+    urls = [f"https://example.test/p{i}" for i in range(10)]
+    seen = []
+    for d in range(3):
+        got = []
+        daily.run(cfg, None, tmp_path / f"l{d}.txt", max_add=50, max_fetch=50, live=False,
+                  today=daily.WINDOW_EPOCH + timedelta(days=d), urls=urls, delay=0,
+                  fetch=lambda u, got=got: got.append(u))
+        assert len(got) <= 4
+        seen += got
+    assert sorted(seen) == sorted(urls)

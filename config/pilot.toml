@@ -67,3 +67,6 @@ nal_base_url = "https://floridarevenue.com/property/dataportal/Documents/PTO%20D
 # email; no Tracerfy, no home addresses. Up to 50 new GHL contacts a day.
 max_add = 50
 max_fetch = 600   # bios read per run at most (about 2s apart)
+# 2026-12-17: scheduled sessions cannot push the ledger to GitHub, so each day
+# reads a fixed slice of this many bios, cycling through all of them (~8 days).
+window = 450

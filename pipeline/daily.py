@@ -14,6 +14,7 @@ from __future__ import annotations
 import hashlib
 import re
 import contextlib
+import math
 import tempfile
 import time
 from collections import Counter
@@ -101,6 +102,9 @@ def assess(url: str, page: str, cfg: dict) -> tuple[str, dict | None]:
     }
 
 
+WINDOW_EPOCH = date(2026, 12, 18)
+
+
 def run(cfg: dict, ghl, ledger_path: Path, *, max_add: int, max_fetch: int, live: bool,
         today: date | None = None, fetch=directory.get, urls=None, delay: float = 2.0) -> Counter:
     today = today or date.today()
@@ -108,6 +112,19 @@ def run(cfg: dict, ghl, ledger_path: Path, *, max_add: int, max_fetch: int, live
     urls = urls if urls is not None else directory.sitemap_urls(FIRM)
     todo = [u for u in urls if due(ledger.get(key(u)), today)]
     counts: Counter = Counter(sitemap=len(urls), due=len(todo))
+    window = cfg.get("daily", {}).get("window")
+    if window:
+        # Scheduled sessions cannot save the ledger, so each day reads its own
+        # fixed slice of the bios (stable hash order), cycling through all of
+        # them. People already added are caught by the GHL duplicate check.
+        order = sorted(urls, key=key)
+        slices = max(1, math.ceil(len(order) / window))
+        i = (today - WINDOW_EPOCH).days % slices
+        part = set(order[i * window:(i + 1) * window])
+        todo = [u for u in sorted(todo, key=key) if u in part]
+        counts["window"] = i + 1
+        counts["windows"] = slices
+        counts["due"] = len(todo)
     tag = cfg["ghl"]["tags"]["Big4"]
     tmp = Path(tempfile.mkdtemp()) / "run.db"
     db.init(tmp)
